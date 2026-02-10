@@ -9,11 +9,13 @@ public class RetryActivity
 {
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly HttpClient _httpClient;
+    private readonly AppSettings _settings;
 
-    public RetryActivity(IHttpClientFactory httpClientFactory)
+    public RetryActivity(IHttpClientFactory httpClientFactory, AppSettings settings)
     {
-        _httpClientFactory = httpClientFactory;
+        _settings = settings;
 
+        _httpClientFactory = httpClientFactory;
         _httpClient = _httpClientFactory.CreateClient("RetryDemoHttpClient");
     }
     
@@ -40,7 +42,9 @@ public class RetryActivity
 
         // Read the request payload from Blob Storage using the orchestration instanceId as the blob name.
         // This simulates retrieving input data for the action being executed.
-        string content = await ReadRequestBlobAsync(executionContext.BindingContext.BindingData["instanceId"].ToString());
+        string content = await ReadRequestBlobAsync(
+            executionContext.BindingContext.BindingData["instanceId"].ToString(),
+            _settings);
 
         // Perform the HTTP call to a demo endpoint that can return various status codes.
         // Here we force 429 to exercise the retry logic and pass the current retry count.
@@ -91,9 +95,9 @@ public class RetryActivity
         throw new Exception("Failed with status code: " + respo.StatusCode);
     }
 
-    private static async Task<string> ReadRequestBlobAsync(string blobname)
+    private static async Task<string> ReadRequestBlobAsync(string blobname, AppSettings settings)
     {
-        string storageConn = Environment.GetEnvironmentVariable("AzureWebJobsStorage")!;
+        string storageConn = settings.AzureWebJobsStorage;
 
         BlobServiceClient blobService = new(storageConn);
         BlobContainerClient container = blobService.GetBlobContainerClient("retry-demo-data");
