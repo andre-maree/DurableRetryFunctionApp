@@ -17,6 +17,12 @@ public class EmulatorFunction
     [Function("ExecuteDemoAction")]
     public async Task<IActionResult> ExecuteDemoAction([HttpTrigger(AuthorizationLevel.Anonymous, "get", "post")] HttpRequest req, int statuscode, int retrycount)
     {
+        return await Return_429_3times_then_200(req, retrycount);
+    }
+
+
+    private static async Task<IActionResult> Return_429_3times_then_200(HttpRequest req, int retrycount)
+    {
         await Task.Delay(700);
 
         if (retrycount < 3)

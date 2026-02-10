@@ -12,6 +12,45 @@ namespace DurableRetryDemoFunctionApp;
 public class HttpFunctions
 {
     /// <summary>
+    /// Blob-triggered function that starts the orchestration when a new request blob is created.
+    /// The blob name becomes the orchestration instance ID.
+    /// </summary>
+    //[Function("RetryDemoFunction_BlobStart")]
+    //public async Task BlobStart(
+    //    // Trigger on new blobs in the container used by HttpStart
+    //    [BlobTrigger("retry-demo-data/{name}", Connection = "AzureWebJobsStorage")] BinaryData blob,
+    //    string name,
+    //    [DurableClient] DurableTaskClient client,
+    //    FunctionContext executionContext)
+    //{
+    //    ILogger logger = executionContext.GetLogger("RetryDemoFunction_BlobStart");
+
+    //    // Read retry configuration from environment (same defaults as HttpStart)
+    //    int totalTimeOutHours = GetEnvInt("Retry_TotalTimeoutHours", 100);
+
+    //    RetryPolicyConfig cfg = new()
+    //    {
+    //        MaxNumberOfAttempts = GetEnvInt("Retry_MaxNumberOfAttempts", 2000),
+    //        FirstRetrySeconds = GetEnvInt("Retry_FirstRetrySeconds", 5),
+    //        BackoffCoefficient = GetEnvDouble("Retry_BackoffCoefficient", 1.1125),
+    //        MaxRetrySeconds = GetEnvInt("Retry_MaxRetrySeconds", 100),
+    //        TotalTimeoutSpan = TimeSpan.FromHours(totalTimeOutHours),
+    //        TotalTimeOutEndDate = DateTime.UtcNow.AddHours(totalTimeOutHours)
+    //    };
+
+    //    // Initial orchestrator input
+    //    OrchestrationInput input = new() { Config = cfg, RetryCount = 0 };
+
+    //    // Start orchestration with instance ID = blob name
+    //    await client.ScheduleNewOrchestrationInstanceAsync(
+    //        "RetryOrchestrator",
+    //        input: input,
+    //        options: new StartOrchestrationOptions { InstanceId = name });
+
+    //    logger.LogInformation("BlobStart: started orchestration for blob '{instanceId}'.", name);
+    //}
+
+    /// <summary>
     /// HTTP-triggered function that:
     /// 1) Reads the incoming request body (or uses a default payload),
     /// 2) Persists it to Blob Storage (blob name acts as orchestration instance ID),
@@ -75,6 +114,8 @@ public class HttpFunctions
             logger.LogError(ex, "Failed to save request body to blob storage.");
         }
 
+        int totalTimeOutHours = GetEnvInt("Retry_TotalTimeoutHours", 100);
+
         // Build retry configuration from environment variables (with reasonable defaults).
         // This config is passed to the orchestrator to deterministically control retry behavior.
         RetryPolicyConfig cfg = new()
@@ -83,7 +124,8 @@ public class HttpFunctions
             FirstRetrySeconds = GetEnvInt("Retry_FirstRetrySeconds", 5),
             BackoffCoefficient = GetEnvDouble("Retry_BackoffCoefficient", 1.1125),
             MaxRetrySeconds = GetEnvInt("Retry_MaxRetrySeconds", 100),
-            TotalTimeoutDate = DateTime.UtcNow.AddHours(GetEnvInt("Retry_TotalTimeoutHours", 100))
+            TotalTimeoutSpan = TimeSpan.FromHours(totalTimeOutHours),
+            TotalTimeOutEndDate = DateTime.UtcNow.AddHours(totalTimeOutHours)
         };
 
         // Initial orchestrator input: includes config and starting retry count.

@@ -88,7 +88,7 @@ public class RetryActivity
         }
 
         // For other failures, throw an exception to trigger the durable retry policy configured in the orchestrator.
-        throw new HttpRequestException("Failed with status code: " + respo.StatusCode);
+        throw new Exception("Failed with status code: " + respo.StatusCode);
     }
 
     private static async Task<string> ReadRequestBlobAsync(string blobname)
