@@ -6,7 +6,6 @@
         public int FirstRetrySeconds { get; set; }
         public double BackoffCoefficient { get; set; }
         public int MaxRetrySeconds { get; set; }
-        public TimeSpan TotalTimeoutSpan { get; set; }
         public DateTime TotalTimeOutEndDate { get; set; }
     }
 

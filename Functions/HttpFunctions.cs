@@ -21,45 +21,44 @@ public class HttpFunctions
 
     /// <summary>
     /// Blob-triggered function that starts the orchestration when a new request blob is created.
-    /// The blob name becomes the orchestration instance ID.
+    /// Starts using the blob name as the orchestration instance ID without reading blob content.
     /// </summary>
     [Function("RetryDemoFunction_BlobStart")]
     public async Task BlobStart(
-        [BlobTrigger("retry-demo-data/{name}", Connection = "AzureWebJobsStorage")] Stream blob,
+        // Bind to the blob reference only (no content read)
+        [BlobTrigger("retry-demo-data/{name}", Connection = "AzureWebJobsStorage")] BlobClient blobClient,
         string name,
         [DurableClient] DurableTaskClient client,
         FunctionContext executionContext)
-    {
+    { 
         ILogger logger = executionContext.GetLogger("RetryDemoFunction_BlobStart");
 
         // Deserialize JSON directly from the stream (case-insensitive for convenience)
-        EmailRequest? payload;
-        try
-        {
-            payload = await JsonSerializer.DeserializeAsync<EmailRequest>(
-                blob,
-                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-        }
-        catch (JsonException ex)
-        {
-            logger.LogError(ex, "Blob '{name}' content is not valid JSON.", name);
+        //EmailRequest? payload;
+        //try
+        //{
+        //    payload = await JsonSerializer.DeserializeAsync<EmailRequest>(
+        //        blob,
+        //        new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        //}
+        //catch (JsonException ex)
+        //{
+        //    logger.LogError(ex, "Blob '{name}' content is not valid JSON.", name);
 
-            return;
-        }
+        //    return;
+        //}
 
-        if (payload is null ||
-            string.IsNullOrWhiteSpace(payload.To) ||
-            string.IsNullOrWhiteSpace(payload.Subject) ||
-            string.IsNullOrWhiteSpace(payload.Body))
-        {
-            logger.LogWarning("Blob '{name}' JSON missing required fields: to/subject/body.", name);
+        //if (payload is null ||
+        //    string.IsNullOrWhiteSpace(payload.To) ||
+        //    string.IsNullOrWhiteSpace(payload.Subject) ||
+        //    string.IsNullOrWhiteSpace(payload.Body))
+        //{
+        //    logger.LogWarning("Blob '{name}' JSON missing required fields: to/subject/body.", name);
 
-            return;
-        }
+        //    return;
+        //}
 
-        logger.LogInformation("BlobStart: parsed JSON for '{name}'. to='{to}', subject='{subject}'", name, payload.To, payload.Subject);
-
-        int totalTimeOutHours = _settings.Retry_TotalTimeoutHours;
+        //logger.LogInformation("BlobStart: parsed JSON for '{name}'. to='{to}', subject='{subject}'", name, payload.To, payload.Subject);
 
         RetryPolicyConfig cfg = new()
         {
@@ -67,8 +66,7 @@ public class HttpFunctions
             FirstRetrySeconds = _settings.Retry_FirstRetrySeconds,
             BackoffCoefficient = _settings.Retry_BackoffCoefficient,
             MaxRetrySeconds = _settings.Retry_MaxRetrySeconds,
-            TotalTimeoutSpan = TimeSpan.FromHours(totalTimeOutHours),
-            TotalTimeOutEndDate = DateTime.UtcNow.AddHours(totalTimeOutHours)
+            TotalTimeOutEndDate = DateTime.UtcNow.AddHours(_settings.Retry_TotalTimeoutHours)
         };
 
         OrchestrationInput input = new() { Config = cfg, RetryCount = 0 };

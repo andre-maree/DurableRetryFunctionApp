@@ -2,6 +2,7 @@ using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.Logging;
 using Azure.Storage.Blobs;
 using DurableRetryDemoFunctionApp.Models;
+using System.Text.Json;
 
 namespace DurableRetryDemoFunctionApp;
 
@@ -42,7 +43,7 @@ public class RetryActivity
 
         // Read the request payload from Blob Storage using the orchestration instanceId as the blob name.
         // This simulates retrieving input data for the action being executed.
-        string content = await ReadRequestBlobAsync(
+        EmailRequest payload = await ReadRequestBlobAsync(
             executionContext.BindingContext.BindingData["instanceId"].ToString(),
             _settings);
 
@@ -95,8 +96,9 @@ public class RetryActivity
         throw new Exception("Failed with status code: " + respo.StatusCode);
     }
 
-    private static async Task<string> ReadRequestBlobAsync(string blobname, AppSettings settings)
+    private static async Task<EmailRequest> ReadRequestBlobAsync(string blobname, AppSettings settings)
     {
+        // Prefer AppSettings for the storage connection string.
         string storageConn = settings.AzureWebJobsStorage;
 
         BlobServiceClient blobService = new(storageConn);
@@ -105,9 +107,30 @@ public class RetryActivity
 
         Azure.Response<Azure.Storage.Blobs.Models.BlobDownloadResult> download = await blobClient.DownloadContentAsync();
 
-        string content = download.Value.Content.ToString();
+        // Deserialize the blob content as JSON into EmailRequest.
+        // The content is BinaryData; use ToStream/ToString for deserialization.
+        var content = download.Value.Content;
 
-        return content;
+        // Prefer stream-based deserialization for efficiency.
+        using Stream jsonStream = content.ToStream();
+        EmailRequest? req = await JsonSerializer.DeserializeAsync<EmailRequest>(
+            jsonStream,
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+
+        if (req is null)
+        {
+            throw new InvalidOperationException("Blob content could not be deserialized to EmailRequest.");
+        }
+
+        // Basic validation of required fields
+        if (string.IsNullOrWhiteSpace(req.To) ||
+            string.IsNullOrWhiteSpace(req.Subject) ||
+            string.IsNullOrWhiteSpace(req.Body))
+        {
+            throw new InvalidOperationException("Blob EmailRequest is missing required fields: to/subject/body.");
+        }
+
+        return req;
     }
 
     private static int ParseRetryHeader(System.Net.Http.Headers.RetryConditionHeaderValue retryAfter)

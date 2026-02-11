@@ -21,15 +21,13 @@ public class RetryOrchestration
                         firstRetryInterval: TimeSpan.FromSeconds(cfg.FirstRetrySeconds),
                         backoffCoefficient: cfg.BackoffCoefficient,
                         maxRetryInterval: TimeSpan.FromSeconds(cfg.MaxRetrySeconds),
-                        retryTimeout: cfg.TotalTimeoutSpan
+                        retryTimeout: cfg.TotalTimeOutEndDate - context.CurrentUtcDateTime
                     )
                 )
         };
-
-        int retrycount = input.RetryCount;
                 
         // Call the activity function to send the email
-        RetryResult result = await context.CallActivityAsync<RetryResult>("HttpAction", input: retrycount, options: opts);
+        RetryResult result = await context.CallActivityAsync<RetryResult>("HttpAction", input: input.RetryCount, options: opts);
         
         // Determine whether to retry or complete
         if (!result.MustRetry)
@@ -48,7 +46,7 @@ public class RetryOrchestration
         else // Schedule a retry after recieving 429
         {
             // Circuit breaker condition
-            if (retrycount >= cfg.MaxNumberOfAttempts)
+            if (input.RetryCount >= cfg.MaxNumberOfAttempts)
             {
                 throw new Exception("Failed with status code: 429. Max number of retry attempts reached.");
             }
@@ -63,7 +61,7 @@ public class RetryOrchestration
 
             await context.CreateTimer(nextRetryDate, CancellationToken.None);
 
-            input.RetryCount = retrycount + 1;
+            input.RetryCount++;
 
             // Eternal orchestration: Continue with updated state
             context.ContinueAsNew(input);
