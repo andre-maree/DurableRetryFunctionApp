@@ -33,7 +33,7 @@ public class EmulatorFunction
             return new ContentResult { StatusCode = StatusCodes.Status429TooManyRequests };
         }
 
-       //return new StatusCodeResult(301);
+        //return new StatusCodeResult(301);
 
         return new OkResult();
     }

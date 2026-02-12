@@ -33,33 +33,6 @@ public class HttpFunctions
     { 
         ILogger logger = executionContext.GetLogger("RetryDemoFunction_BlobStart");
 
-        // Deserialize JSON directly from the stream (case-insensitive for convenience)
-        //EmailRequest? payload;
-        //try
-        //{
-        //    payload = await JsonSerializer.DeserializeAsync<EmailRequest>(
-        //        blob,
-        //        new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-        //}
-        //catch (JsonException ex)
-        //{
-        //    logger.LogError(ex, "Blob '{name}' content is not valid JSON.", name);
-
-        //    return;
-        //}
-
-        //if (payload is null ||
-        //    string.IsNullOrWhiteSpace(payload.To) ||
-        //    string.IsNullOrWhiteSpace(payload.Subject) ||
-        //    string.IsNullOrWhiteSpace(payload.Body))
-        //{
-        //    logger.LogWarning("Blob '{name}' JSON missing required fields: to/subject/body.", name);
-
-        //    return;
-        //}
-
-        //logger.LogInformation("BlobStart: parsed JSON for '{name}'. to='{to}', subject='{subject}'", name, payload.To, payload.Subject);
-
         RetryPolicyConfig cfg = new()
         {
             MaxNumberOfAttempts = _settings.Retry_MaxNumberOfAttempts,
@@ -76,7 +49,7 @@ public class HttpFunctions
             input: input,
             options: new StartOrchestrationOptions { InstanceId = name });
 
-        logger.LogInformation("BlobStart: started orchestration for blob '{instanceId}'.", name);
+        logger.LogCritical("BlobStart: started orchestration for blob '{instanceId}'.", name);
     }
 
     /// <summary>
@@ -160,6 +133,6 @@ public class HttpFunctions
             logger.LogError(ex, "Failed to save request body to blob storage.");
         }
 
-        return req.CreateResponse(System.Net.HttpStatusCode.Accepted);
+        return await client.CreateCheckStatusResponseAsync(req, blobName);
     }
 }
