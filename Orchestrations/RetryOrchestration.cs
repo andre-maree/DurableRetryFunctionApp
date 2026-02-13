@@ -13,20 +13,8 @@ public class RetryOrchestration
 
         RetryPolicyConfig cfg = input.Config;
 
-        CalculateRetrySettings(context.CurrentUtcDateTime, input.RetryCount, cfg, out TimeSpan firstRetryInterval, out TimeSpan retryTotalTimeout, out int maxNumberOfAttempts);
-
-        TaskOptions opts = new()
-        {
-            Retry = TaskRetryOptions.FromRetryPolicy(
-                    new RetryPolicy(
-                        maxNumberOfAttempts: maxNumberOfAttempts,
-                        firstRetryInterval: firstRetryInterval,
-                        backoffCoefficient: cfg.BackoffCoefficient,
-                        maxRetryInterval: TimeSpan.FromSeconds(cfg.MaxRetrySeconds),
-                        retryTimeout: retryTotalTimeout
-                    )
-                )
-        };
+        // Combine calculation and creation into a single method
+        TaskOptions opts = CreateTaskOptions(context.CurrentUtcDateTime, input.RetryCount, cfg);
 
         // Call the activity function to send the email
         RetryResult result = await context.CallActivityAsync<RetryResult>("HttpAction", input: input.RetryCount, options: opts);
@@ -71,22 +59,40 @@ public class RetryOrchestration
             return;
         }
 
-        static void CalculateRetrySettings(DateTime currentUtcDateTime, int retryCount, RetryPolicyConfig cfg, out TimeSpan firstRetryInterval, out TimeSpan retryTotalTimeout, out int maxNumberOfAttempts)
+        // Creates TaskOptions by computing firstRetryInterval, retry timeout and remaining attempts deterministically.
+        static TaskOptions CreateTaskOptions(DateTime currentUtcDateTime, int retryCount, RetryPolicyConfig cfg)
         {
-            firstRetryInterval = TimeSpan.FromSeconds(cfg.FirstRetrySeconds);
-            retryTotalTimeout = cfg.TotalTimeOutEndDate - currentUtcDateTime;
+            // Compute first retry interval
+            TimeSpan firstRetryInterval = TimeSpan.FromSeconds(cfg.FirstRetrySeconds);
 
+            // Compute remaining total timeout based on orchestrator's logical clock
+            TimeSpan retryTotalTimeout = cfg.TotalTimeOutEndDate - currentUtcDateTime;
+
+            // Ensure timeout is at least the first interval
             if (retryTotalTimeout < firstRetryInterval)
             {
                 retryTotalTimeout = firstRetryInterval;
             }
 
-            maxNumberOfAttempts = cfg.MaxNumberOfAttempts - retryCount;
-
+            // Remaining attempts after accounting for already performed ones
+            int maxNumberOfAttempts = cfg.MaxNumberOfAttempts - retryCount;
             if (maxNumberOfAttempts < 1)
             {
                 maxNumberOfAttempts = 1;
             }
+
+            return new()
+            {
+                Retry = TaskRetryOptions.FromRetryPolicy(
+                    new RetryPolicy(
+                        maxNumberOfAttempts: maxNumberOfAttempts,
+                        firstRetryInterval: firstRetryInterval,
+                        backoffCoefficient: cfg.BackoffCoefficient,
+                        maxRetryInterval: TimeSpan.FromSeconds(cfg.MaxRetrySeconds),
+                        retryTimeout: retryTotalTimeout
+                    )
+                )
+            };
         }
     }
 }

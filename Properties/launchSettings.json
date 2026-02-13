@@ -1,9 +1,8 @@
 {
   "profiles": {
-    "SendgridDemoFunctionApp": {
+    "DurableFunctionApp": {
       "commandName": "Project",
-      "commandLineArgs": "--port 7110",
-      "launchBrowser": false
+      "commandLineArgs": "--port 7110"
     }
   }
 }

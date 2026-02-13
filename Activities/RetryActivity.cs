@@ -65,8 +65,6 @@ public class RetryActivity
         // Special handling for 429 (Too Many Requests): respect Retry-After if provided.
         if (statuscode == 429)
         {
-            logger.LogError("429 statuscode returned. Retrycount: " + retrycount);
-
             // Attempt to read Retry-After header to derive an appropriate delay.
             System.Net.Http.Headers.RetryConditionHeaderValue? retryAfter = respo.Headers.RetryAfter;
 
@@ -76,6 +74,8 @@ public class RetryActivity
 
                 if (delayMs > 0)
                 {
+                    logger.LogError($"429 statuscode returned: Retrycount: {retrycount} | Delay seconds: {delayMs/1000}");
+
                     // Indicate that the orchestrator should retry after the computed delay.
                     return new RetryResult { MustRetry = true, DelayMilliseconds = delayMs };
                 }
