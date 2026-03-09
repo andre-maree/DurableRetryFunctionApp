@@ -1,6 +1,7 @@
+using DurableRetryDemoFunctionApp.Models;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.DurableTask;
-using DurableRetryDemoFunctionApp.Models;
+using Microsoft.DurableTask.Entities;
 
 namespace DurableRetryDemoFunctionApp;
 
@@ -10,6 +11,33 @@ public class RetryOrchestration
     public static async Task RetryOrchestrator([OrchestrationTrigger] TaskOrchestrationContext context)
     {
         OrchestrationInput input = context.GetInput<OrchestrationInput>();
+
+        EntityInstanceId entityInstanceId = new("Counter", "global-retry-counter");
+
+        // Use orchestration instance id as owner id
+        string instanceId = context.InstanceId;
+
+        if (!input.HasLock)
+        {
+            // Try to acquire atomically on the entity
+            bool acquired = await context.Entities.CallEntityAsync<bool>(entityInstanceId, "TryAcquire", instanceId);
+
+            if (acquired)
+            {
+                input.HasLock = true; // acquire the slot
+            }
+            else
+            {
+                await context.CreateTimer(context.CurrentUtcDateTime.AddSeconds(7), CancellationToken.None);
+
+                // Eternal orchestration: call itself but HasLock stays false
+                context.ContinueAsNew(input);
+
+                return;
+            }
+        }
+
+        // We own the slot here
 
         RetryPolicyConfig cfg = input.Config;
 
@@ -22,6 +50,11 @@ public class RetryOrchestration
         // Determine whether to retry or complete
         if (!result.MustRetry)
         {
+            if (input.HasLock)
+            {
+                await context.Entities.CallEntityAsync(entityInstanceId, "Release", instanceId);
+            }
+
             // Circuit breaker conditions
             if (result.DelayMilliseconds < 0)
             {
@@ -38,6 +71,11 @@ public class RetryOrchestration
             // Circuit breaker condition
             if (input.RetryCount >= cfg.MaxNumberOfAttempts)
             {
+                if (input.HasLock)
+                {
+                    await context.Entities.CallEntityAsync(entityInstanceId, "Release", instanceId);
+                }
+
                 throw new Exception("Failed with status code: 429. Max number of retry attempts reached.");
             }
 
@@ -46,6 +84,11 @@ public class RetryOrchestration
             // Circuit breaker condition
             if (nextRetryDate > cfg.TotalTimeOutEndDate)
             {
+                if (input.HasLock)
+                {
+                    await context.Entities.CallEntityAsync(entityInstanceId, "Release", instanceId);
+                }
+
                 throw new Exception("Failed with status code: 429. Total retry timeout reached.");
             }
 
@@ -76,6 +119,7 @@ public class RetryOrchestration
 
             // Remaining attempts after accounting for already performed ones
             int maxNumberOfAttempts = cfg.MaxNumberOfAttempts - retryCount;
+
             if (maxNumberOfAttempts < 1)
             {
                 maxNumberOfAttempts = 1;

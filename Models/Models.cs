@@ -13,6 +13,7 @@
     {
         public RetryPolicyConfig Config { get; set; } = new RetryPolicyConfig();
         public int RetryCount { get; set; }
+        public bool HasLock { get; set; } 
     }
 
     public sealed class RetryResult
