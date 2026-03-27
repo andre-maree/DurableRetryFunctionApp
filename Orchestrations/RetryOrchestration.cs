@@ -23,12 +23,24 @@ public class RetryOrchestration
 
             if (item is null)
             {
-                //await context.CreateTimer(context.CurrentUtcDateTime.AddSeconds(3), CancellationToken.None);
-                //context.ContinueAsNew(state);
                 return;
             }
 
-            await ProcessOneItem(context, item);
+            try
+            {
+                await ProcessOneItem(context, item);
+            }
+            catch (Exception ex)
+            {
+                DeadLetterItem deadLetter = new()
+                {
+                    Item = item,
+                    Error = TrimError(ex.Message),
+                    FailedUtc = context.CurrentUtcDateTime
+                };
+
+                await context.Entities.CallEntityAsync(queueId, "DeadLetter", deadLetter);
+            }
 
             state.ProcessedSinceContinueAsNew++;
 
@@ -110,5 +122,17 @@ public class RetryOrchestration
                     maxRetryInterval: TimeSpan.FromSeconds(cfg.MaxRetrySeconds),
                     retryTimeout: retryTotalTimeout))
         };
+    }
+
+    private static string TrimError(string message)
+    {
+        const int maxLength = 2048;
+
+        if (string.IsNullOrEmpty(message))
+        {
+            return string.Empty;
+        }
+
+        return message.Length <= maxLength ? message : message[..maxLength];
     }
 }

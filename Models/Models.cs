@@ -15,6 +15,13 @@
         public RetryPolicyConfig Config { get; set; } = new();
     }
 
+    public sealed class DeadLetterItem
+    {
+        public QueueWorkItem Item { get; set; } = new();
+        public string Error { get; set; } = string.Empty;
+        public DateTime FailedUtc { get; set; }
+    }
+
     public sealed class RunnerState
     {
         public int ProcessedSinceContinueAsNew { get; set; }

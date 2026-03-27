@@ -8,7 +8,7 @@
             "maxDequeueCount": 5
         },
         "durableTask": {
-            "logReplayEvents": "false",
+            "logReplayEvents": false,
             "hubName": "RetryDemoTaskHub",
             "storageProvider": {
                 "controlQueueBatchSize": 32,
