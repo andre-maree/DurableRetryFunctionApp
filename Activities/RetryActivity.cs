@@ -36,20 +36,19 @@ public class RetryActivity
     /// - Other failures: throws to let the durable retry policy apply.
     /// </remarks>
     [Function(nameof(HttpAction))] // Activity function name used by the orchestrator
-    public async Task<RetryResult> HttpAction([ActivityTrigger] int retrycount, FunctionContext executionContext)
+    public async Task<RetryResult> HttpAction([ActivityTrigger] HttpActionInput input, FunctionContext executionContext)
     {
         // Create a function-scoped logger for tracing within this activity execution.
         ILogger logger = executionContext.GetLogger("mylogger");
 
         // Read the request payload from Blob Storage using the orchestration instanceId as the blob name.
         // This simulates retrieving input data for the action being executed.
-        EmailRequest payload = await ReadRequestBlobAsync(
-            executionContext.BindingContext.BindingData["instanceId"].ToString(),
-            _settings);
+        EmailRequest payload = await ReadRequestBlobAsync(input.RequestId, _settings);
 
         // Perform the HTTP call to a demo endpoint that can return various status codes.
         // Here we force 429 to exercise the retry logic and pass the current retry count.
-        using HttpResponseMessage respo = await _httpClient.GetAsync($"ExecuteDemoAction?statuscode=429&retrycount={retrycount}");
+        using HttpResponseMessage respo = await _httpClient.GetAsync(
+            $"ExecuteDemoAction?statuscode=429&retrycount={input.RetryCount}");
 
         // If the response indicates success (2xx), no further retry is required.
         if (respo.IsSuccessStatusCode)
@@ -74,7 +73,7 @@ public class RetryActivity
 
                 if (delayMs > 0)
                 {
-                    logger.LogError($"429 statuscode returned: Retrycount: {retrycount} | Delay seconds: {delayMs/1000}");
+                    logger.LogError($"429 statuscode returned: Retrycount: {input.RetryCount} | Delay seconds: {delayMs/1000}");
 
                     // Indicate that the orchestrator should retry after the computed delay.
                     return new RetryResult { MustRetry = true, DelayMilliseconds = delayMs };

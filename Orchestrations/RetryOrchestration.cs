@@ -1,98 +1,114 @@
+using DurableRetryDemoFunctionApp.Models;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.DurableTask;
-using DurableRetryDemoFunctionApp.Models;
+using Microsoft.DurableTask.Entities;
 
 namespace DurableRetryDemoFunctionApp;
 
 public class RetryOrchestration
 {
+    private const string QueueEntityName = "RequestQueue";
+    private const string QueueEntityKey = "global-httpaction-queue";
+    private const int ContinueAsNewEveryItems = 50;
+
     [Function(nameof(RetryOrchestrator))]
     public static async Task RetryOrchestrator([OrchestrationTrigger] TaskOrchestrationContext context)
     {
-        OrchestrationInput input = context.GetInput<OrchestrationInput>();
+        RunnerState state = context.GetInput<RunnerState>() ?? new RunnerState();
+        EntityInstanceId queueId = new(QueueEntityName, QueueEntityKey);
 
-        RetryPolicyConfig cfg = input.Config;
-
-        // Combine calculation and creation into a single method
-        TaskOptions opts = CreateTaskOptions(context.CurrentUtcDateTime, input.RetryCount, cfg);
-
-        // Call the activity function to send the email
-        RetryResult result = await context.CallActivityAsync<RetryResult>("HttpAction", input: input.RetryCount, options: opts);
-
-        // Determine whether to retry or complete
-        if (!result.MustRetry)
+        while (true)
         {
-            // Circuit breaker conditions
-            if (result.DelayMilliseconds < 0)
+            QueueWorkItem? item = await context.Entities.CallEntityAsync<QueueWorkItem?>(queueId, "TryDequeue");
+
+            if (item is null)
             {
-                throw new Exception("Failed with status code: " + -result.DelayMilliseconds);
+                //await context.CreateTimer(context.CurrentUtcDateTime.AddSeconds(3), CancellationToken.None);
+                //context.ContinueAsNew(state);
+                return;
             }
 
-            // Delete the request blob after successful email sending
-            await context.CallActivityAsync("DeleteRequestBlobAsync", input, options: opts);
+            await ProcessOneItem(context, item);
 
-            return;
+            state.ProcessedSinceContinueAsNew++;
+
+            if (state.ProcessedSinceContinueAsNew >= ContinueAsNewEveryItems)
+            {
+                state.ProcessedSinceContinueAsNew = 0;
+                context.ContinueAsNew(state);
+                return;
+            }
         }
-        else // Schedule a retry after recieving 429
+    }
+
+    private static async Task ProcessOneItem(TaskOrchestrationContext context, QueueWorkItem item)
+    {
+        int retryCount = 0;
+        RetryPolicyConfig cfg = item.Config;
+
+        while (true)
         {
-            // Circuit breaker condition
-            if (input.RetryCount >= cfg.MaxNumberOfAttempts)
+            TaskOptions opts = CreateTaskOptions(context.CurrentUtcDateTime, retryCount, cfg);
+
+            RetryResult result = await context.CallActivityAsync<RetryResult>(
+                nameof(RetryActivity.HttpAction),
+                new HttpActionInput { RequestId = item.RequestId, RetryCount = retryCount },
+                options: opts);
+
+            if (!result.MustRetry)
+            {
+                if (result.DelayMilliseconds < 0)
+                {
+                    throw new Exception("Failed with status code: " + -result.DelayMilliseconds);
+                }
+
+                //await context.CallActivityAsync(nameof(DeleteBlobActivitiy.DeleteRequestBlobAsync), item.RequestId, options: opts);
+                return;
+            }
+
+            if (retryCount >= cfg.MaxNumberOfAttempts)
             {
                 throw new Exception("Failed with status code: 429. Max number of retry attempts reached.");
             }
 
             DateTime nextRetryDate = context.CurrentUtcDateTime.AddMilliseconds(result.DelayMilliseconds);
 
-            // Circuit breaker condition
             if (nextRetryDate > cfg.TotalTimeOutEndDate)
             {
                 throw new Exception("Failed with status code: 429. Total retry timeout reached.");
             }
 
             await context.CreateTimer(nextRetryDate, CancellationToken.None);
-
-            input.RetryCount++;
-
-            // Eternal orchestration: Continue with updated state
-            context.ContinueAsNew(input);
-
-            return;
+            retryCount++;
         }
+    }
 
-        // Creates TaskOptions by computing firstRetryInterval, retry timeout and remaining attempts deterministically.
-        static TaskOptions CreateTaskOptions(DateTime currentUtcDateTime, int retryCount, RetryPolicyConfig cfg)
+    private static TaskOptions CreateTaskOptions(DateTime currentUtcDateTime, int retryCount, RetryPolicyConfig cfg)
+    {
+        TimeSpan firstRetryInterval = TimeSpan.FromSeconds(cfg.FirstRetrySeconds);
+        TimeSpan retryTotalTimeout = cfg.TotalTimeOutEndDate - currentUtcDateTime;
+
+        if (retryTotalTimeout < firstRetryInterval)
         {
-            // Compute first retry interval
-            TimeSpan firstRetryInterval = TimeSpan.FromSeconds(cfg.FirstRetrySeconds);
-
-            // Compute remaining total timeout based on orchestrator's logical clock
-            TimeSpan retryTotalTimeout = cfg.TotalTimeOutEndDate - currentUtcDateTime;
-
-            // Ensure timeout is at least the first interval
-            if (retryTotalTimeout < firstRetryInterval)
-            {
-                retryTotalTimeout = firstRetryInterval;
-            }
-
-            // Remaining attempts after accounting for already performed ones
-            int maxNumberOfAttempts = cfg.MaxNumberOfAttempts - retryCount;
-            if (maxNumberOfAttempts < 1)
-            {
-                maxNumberOfAttempts = 1;
-            }
-
-            return new()
-            {
-                Retry = TaskRetryOptions.FromRetryPolicy(
-                    new RetryPolicy(
-                        maxNumberOfAttempts: maxNumberOfAttempts,
-                        firstRetryInterval: firstRetryInterval,
-                        backoffCoefficient: cfg.BackoffCoefficient,
-                        maxRetryInterval: TimeSpan.FromSeconds(cfg.MaxRetrySeconds),
-                        retryTimeout: retryTotalTimeout
-                    )
-                )
-            };
+            retryTotalTimeout = firstRetryInterval;
         }
+
+        int maxNumberOfAttempts = cfg.MaxNumberOfAttempts - retryCount;
+
+        if (maxNumberOfAttempts < 1)
+        {
+            maxNumberOfAttempts = 1;
+        }
+
+        return new()
+        {
+            Retry = TaskRetryOptions.FromRetryPolicy(
+                new RetryPolicy(
+                    maxNumberOfAttempts: maxNumberOfAttempts,
+                    firstRetryInterval: firstRetryInterval,
+                    backoffCoefficient: cfg.BackoffCoefficient,
+                    maxRetryInterval: TimeSpan.FromSeconds(cfg.MaxRetrySeconds),
+                    retryTimeout: retryTotalTimeout))
+        };
     }
 }

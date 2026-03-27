@@ -6,6 +6,7 @@ using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.DurableTask;
 using Microsoft.DurableTask.Client;
+using Microsoft.DurableTask.Entities;
 using Microsoft.Extensions.Logging;
 
 namespace DurableRetryDemoFunctionApp;
@@ -18,6 +19,9 @@ public class HttpFunctions
     {
         _settings = settings;
     }
+
+    private const string RunnerInstanceId = "global-httpaction-runner";
+    private static readonly EntityInstanceId QueueEntityId = new("RequestQueue", "global-httpaction-queue");
 
     /// <summary>
     /// Blob-triggered function that starts the orchestration when a new request blob is created.
@@ -33,21 +37,11 @@ public class HttpFunctions
     { 
         ILogger logger = executionContext.GetLogger("RetryDemoFunction_BlobStart");
 
-        RetryPolicyConfig cfg = new()
-        {
-            MaxNumberOfAttempts = _settings.Retry_MaxNumberOfAttempts,
-            FirstRetrySeconds = _settings.Retry_FirstRetrySeconds,
-            BackoffCoefficient = _settings.Retry_BackoffCoefficient,
-            MaxRetrySeconds = _settings.Retry_MaxRetrySeconds,
-            TotalTimeOutEndDate = DateTime.UtcNow.AddHours(_settings.Retry_TotalTimeoutHours)
-        };
+        RetryPolicyConfig cfg = BuildRetryConfig();
+        QueueWorkItem item = new() { RequestId = name, Config = cfg };
 
-        OrchestrationInput input = new() { Config = cfg, RetryCount = 0 };
-
-        await client.ScheduleNewOrchestrationInstanceAsync(
-            "RetryOrchestrator",
-            input: input,
-            options: new StartOrchestrationOptions { InstanceId = name });
+        await client.Entities.SignalEntityAsync(QueueEntityId, "Enqueue", item);
+        await EnsureRunnerStartedAsync(client, logger);
 
         logger.LogCritical("BlobStart: started orchestration for blob '{instanceId}'.", name);
     }
@@ -67,7 +61,6 @@ public class HttpFunctions
     {
         ILogger logger = executionContext.GetLogger("RetryDemoFunction_HttpStart");
 
-        // Deserialize request body into EmailRequest; use default if empty/invalid.
         EmailRequest? payload = null;
         try
         {
@@ -75,9 +68,9 @@ public class HttpFunctions
                 req.Body,
                 new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
         }
-        catch (JsonException ex)
+        catch (JsonException)
         {
-            //logger.LogWarning(ex, "Invalid JSON in request; using default payload.");
+            // Ignore and use default payload.
         }
 
         if (payload is null ||
@@ -93,10 +86,8 @@ public class HttpFunctions
             };
         }
 
-        // Generate a unique blob name (also used as the orchestration instance ID).
         string blobName = $"{Guid.NewGuid():N}";
 
-        // Persist the normalized payload to Blob Storage so the activity can read it later.
         try
         {
             string storageConn = _settings.AzureWebJobsStorage;
@@ -106,7 +97,6 @@ public class HttpFunctions
             BlobClient blobClient = container.GetBlobClient(blobName);
 
             byte[] jsonBytes = JsonSerializer.SerializeToUtf8Bytes(payload);
-
             using MemoryStream contentStream = new(jsonBytes);
 
             try
@@ -116,23 +106,50 @@ public class HttpFunctions
             catch (RequestFailedException ex) when (ex.Status == 404)
             {
                 await container.CreateIfNotExistsAsync();
-
                 contentStream.Position = 0;
-
-                await blobClient.UploadAsync(contentStream, overwrite: true);
-            }
-            catch (RequestFailedException ex)
-            {
-                logger.LogError(ex, "Failed to create blob container.");
-
-                throw;
+                await blobClient.UploadAsync(contentStream, overwrite: true); 
+                
+                await EnsureRunnerStartedAsync(client, logger);
             }
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to save request body to blob storage.");
+
+            HttpResponseData failure = req.CreateResponse(System.Net.HttpStatusCode.InternalServerError);
+            await failure.WriteStringAsync("Failed to persist request.");
+            return failure;
         }
 
-        return await client.CreateCheckStatusResponseAsync(req, blobName);
+        HttpResponseData accepted = req.CreateResponse(System.Net.HttpStatusCode.Accepted);
+        await accepted.WriteStringAsync($"Queued requestId: {blobName}");
+        return accepted;
+    }
+
+    private RetryPolicyConfig BuildRetryConfig()
+    {
+        return new RetryPolicyConfig
+        {
+            MaxNumberOfAttempts = _settings.Retry_MaxNumberOfAttempts,
+            FirstRetrySeconds = _settings.Retry_FirstRetrySeconds,
+            BackoffCoefficient = _settings.Retry_BackoffCoefficient,
+            MaxRetrySeconds = _settings.Retry_MaxRetrySeconds,
+            TotalTimeOutEndDate = DateTime.UtcNow.AddHours(_settings.Retry_TotalTimeoutHours)
+        };
+    }
+
+    private static async Task EnsureRunnerStartedAsync(DurableTaskClient client, ILogger logger)
+    {
+        try
+        {
+            await client.ScheduleNewOrchestrationInstanceAsync(
+                nameof(RetryOrchestration.RetryOrchestrator),
+                input: new RunnerState(),
+                options: new StartOrchestrationOptions { InstanceId = RunnerInstanceId });
+        }
+        catch (Exception ex) when (ex.Message.Contains("already exists", StringComparison.OrdinalIgnoreCase))
+        {
+            logger.LogDebug("Runner '{RunnerInstanceId}' already running.", RunnerInstanceId);
+        }
     }
 }

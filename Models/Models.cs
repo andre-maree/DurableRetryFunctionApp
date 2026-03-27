@@ -9,9 +9,20 @@
         public DateTime TotalTimeOutEndDate { get; set; }
     }
 
-    public sealed class OrchestrationInput
+    public sealed class QueueWorkItem
     {
-        public RetryPolicyConfig Config { get; set; } = new RetryPolicyConfig();
+        public string RequestId { get; set; } = string.Empty;
+        public RetryPolicyConfig Config { get; set; } = new();
+    }
+
+    public sealed class RunnerState
+    {
+        public int ProcessedSinceContinueAsNew { get; set; }
+    }
+
+    public sealed class HttpActionInput
+    {
+        public string RequestId { get; set; } = string.Empty;
         public int RetryCount { get; set; }
     }
 
